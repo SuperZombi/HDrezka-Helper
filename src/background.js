@@ -512,7 +512,7 @@ function MainScript(chrome_i18n) {
 		let a = document.createElement("a")
 		if (args.inline_downloader){
 			a.title = chrome_i18n.downloadStr
-			a.onclick = async event=>{
+			a.onclick = event=>{
 				event.stopPropagation()
 				if (!a.getAttribute("blocked")){
 					a.setAttribute("blocked", true)
@@ -567,9 +567,14 @@ function MainScript(chrome_i18n) {
 					div.appendChild(close_area)
 					a.appendChild(div)
 
-					let on_progress = percent=>{
-						progress.value = percent;
-						percentage.textContent = percent + "%"
+					let on_progress = (percent, bytes)=>{
+						if (percent === null){
+							progress.removeAttribute("value")
+							percentage.textContent = formatBytes(bytes || 0, 1)
+						} else {
+							progress.value = percent;
+							percentage.textContent = percent + "%"
+						}
 					}
 					let finish = _=>{
 						div.remove()
@@ -580,13 +585,13 @@ function MainScript(chrome_i18n) {
 					}
 					let abort;
 					if (args.downloader_type == "fetch"){
-						abort = await videoDownloadV3(href, targetFileName, on_progress, finish)
+						abort = videoDownloadV3(href, targetFileName, on_progress, finish)
 					}
 					else if (args.downloader_type == "xhr") {
 						abort = videoDownloadV2(href, targetFileName, on_progress, finish)
 					}
 					close_but.onclick = _=>{
-						abort()
+						abort?.()
 						finish()
 					}
 				}
@@ -741,81 +746,23 @@ function MainScript(chrome_i18n) {
 		return ()=>{xhr.abort()}
 	}
 
-	async function videoDownloadV3(url, fileName, on_progress, on_complete){
+	function videoDownloadV3(url, fileName, on_progress, on_complete){
 		let canDownload = true;
 		let _blobs = [];
 		let _next_offset = 0;
-		let CHUNK_SIZE = parseInt(args.chunk_size)*1024*1024;
+		const CHUNK_SIZE = (parseInt(args.chunk_size) || 5) * 1024 * 1024;
 		let downloaded = 0;
-		let filesize = await getFileSize(url) || 0
-		let controller = new AbortController();
+		let filesize = 0;
+		const controller = new AbortController();
+		const supportsFileSystemAccess = "showSaveFilePicker" in window;
 
-		function fetchNextPart(_writable){
-			fetch(url, {
-				signal: controller.signal,
-				method: "GET",
-				headers: {
-					Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize)}`,
-				}
-			})
-			.then((res) => {
-				if (![200, 206].includes(res.status)) { throw new Error("Not 200/206 response: " + res.status); }
-				return new Response(
-					new ReadableStream({
-						start(controller) {
-							const reader = res.body.getReader();
-							read();
-							function read() {
-								reader.read().then(({done, value}) => {
-									if (done) {
-										controller.close();
-										return;
-									}
-									downloaded += value.byteLength;
-									_next_offset = downloaded;
-									on_progress(Math.round((downloaded / filesize) * 100))
-									controller.enqueue(value);
-									read();
-								}).catch(error => {
-									console.error(error);
-									controller.error(error)
-								})
-							}
-						}
-					})
-				);
-			})
-			.then(response => response.blob())
-			.then((resBlob) => {
-				if (_writable) {
-					_writable.write(resBlob);
-				} else {
-					_blobs.push(resBlob);
-				}
-			})
-			.then(() => {
-				if (_next_offset < filesize) {
-					if (canDownload){
-						fetchNextPart(_writable);
-					} else {
-						throw new Error("Aborted!")
-					}
-				} else {
-					if (_writable) {
-						_writable.close().then(() => {
-							on_complete()
-						});
-					} else {
-						save()
-						on_complete()
-					}
-				}
-			})
-			.catch((reason) => {
-				console.error(reason)
-				on_complete()
-			});
-		};
+		function reportProgress(){
+			if (filesize){
+				on_progress(Math.round((downloaded / filesize) * 100))
+			} else {
+				on_progress(null, downloaded)
+			}
+		}
 
 		function save(){
 			const blob = new Blob(_blobs, { type: "video/mp4" });
@@ -829,30 +776,82 @@ function MainScript(chrome_i18n) {
 			window.URL.revokeObjectURL(blobUrl);
 		};
 
-		const supportsFileSystemAccess = "showSaveFilePicker" in window;
-		if (supportsFileSystemAccess) {
-			window.showSaveFilePicker({
+		async function openWritable(){
+			if (!supportsFileSystemAccess) return null
+			const handle = await window.showSaveFilePicker({
 				suggestedName: fileName,
 				types: [{
 					description: 'Video File',
 					accept: {'video/mp4': ['.mp4']}
 				}]
-			}).then((handle) => {
-				fileName = handle.name;
-				handle.createWritable()
-				.then((writable) => {
-					fetchNextPart(writable);
-				})
 			})
-			.catch((err) => {
-				if (err.name !== "AbortError") {
-					console.error(err.name, err.message);
-				}
-				on_complete()
-			});
-		} else {
-			fetchNextPart(null);
+			fileName = handle.name
+			return await handle.createWritable()
 		}
+
+		async function start(){
+			filesize = Number(await getFileSize(url)) || 0
+			if (!canDownload) return
+			let writable = null
+			try{
+				writable = await openWritable()
+			} catch(err){
+				if (err.name !== "AbortError"){
+					console.error(err.name, err.message)
+				}
+				if (canDownload) on_complete()
+				return
+			}
+			if (!canDownload) return
+
+			const unknownSize = !filesize
+			while (canDownload && (unknownSize ? _next_offset === 0 : _next_offset < filesize)){
+				const headers = unknownSize ? {} : {
+					Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize)}`
+				}
+				const res = await fetch(url, {
+					signal: controller.signal,
+					method: "GET",
+					headers
+				})
+				if (![200, 206].includes(res.status)){
+					throw new Error("Not 200/206 response: " + res.status)
+				}
+				const reader = res.body.getReader()
+				let received = 0
+				while (canDownload){
+					const {done, value} = await reader.read()
+					if (done) break
+					received += value.byteLength
+					downloaded += value.byteLength
+					_next_offset = downloaded
+					reportProgress()
+					if (writable){
+						await writable.write(value)
+					} else {
+						_blobs.push(value)
+					}
+				}
+				reader.cancel().catch(_=>{})
+				if (!canDownload) return
+				if (received === 0){
+					throw new Error("Empty response")
+				}
+				if (unknownSize) break
+			}
+
+			if (writable){
+				await writable.close()
+			} else {
+				save()
+			}
+			on_complete()
+		}
+
+		start().catch(reason=>{
+			console.error(reason)
+			if (canDownload) on_complete()
+		})
 		return ()=>{canDownload = false;controller.abort()}
 	}
 
