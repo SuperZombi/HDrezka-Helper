@@ -1,0 +1,140 @@
+{
+   "extDesc": {
+      "message": "Скачивайте фильмы и субтитры. Поддерживает зеркала."
+   },
+   "versionStr": {
+      "message": "версия"
+   },
+   "goToStr": {
+      "message": "Перейти"
+   },
+   "downloadBut": {
+      "message": "Кнопка «Скачать»"
+   },
+   "downloadButDesc": {
+      "message": "Добавить кнопку загрузки видео"
+   },
+   "fastFilesizeCheck": {
+      "message": "Быстрая проверка файла"
+   },
+   "exportBut": {
+      "message": "Экспорт закладок"
+   },
+   "exportStr":{
+      "message": "Экспорт"
+   },
+   "importStr":{
+      "message": "Импорт"
+   },
+   "exportButDesc": {
+      "message": "Добавить кнопку экспорта закладок"
+   },
+   "animationBut": {
+      "message": "Анимация"
+   },
+   "animationButDesc": {
+      "message": "Анимация появления кнопки"
+   },
+   "hideVkBut": {
+      "message": "Скрывать VK"
+   },
+   "hideVkButDesc": {
+      "message": "Скрывать блок с группой ВК"
+   },
+   "mobileMode": {
+      "message": "Мобильный режим"
+   },
+   "addBut": {
+      "message": "Добавить"
+   },
+   "saveBut": {
+      "message": "Сохранить"
+   },
+   "downloadStr": {
+      "message": "Скачать"
+   },
+   "cancelDownload": {
+      "message": "Отменить"
+   },
+   "url_prompt": {
+      "message": "Введите url:"
+   },
+   "wrong_url": {
+      "message": "Неправильный url!"
+   },
+   "fileNamePattern": {
+      "message": "Шаблон имени файла"
+   },
+   "pressPercentToPasteVars": {
+      "message": "Нажмите %, чтобы вставить переменную"
+   },
+   "help": {
+      "message": "Помощь"
+   },
+   "movieTitle": {
+      "message": "Название фильма"
+   },
+   "season": {
+      "message": "Сезон"
+   },
+   "episode": {
+      "message": "Эпизод"
+   },
+   "translation": {
+      "message": "Перевод"
+   },
+   "resolution": {
+      "message": "Качество"
+   },
+   "origTitle": {
+      "message": "Оригинальное название"
+   },
+   "releaseYear": {
+      "message": "Год выпуска"
+   },
+   "downloadLinkDesc": {
+      "message": "Нажмите на ссылку, удерживая клавишу Alt, чтобы сохранить файл"
+   },
+   "subtitles": {
+      "message": "Субтитры"
+   },
+   "subtitlesDesc": {
+      "message": "Добавить меню загрузки субтитров"
+   },
+   "errorStr": {
+      "message": "Ошибка!"
+   },
+   "vpnErrorMsg": {
+      "message": "Попробуйте использовать VPN!"
+   },
+   "donateTitle": {
+      "message": "Нравится расширение?"
+   },
+   "donateButton": {
+      "message": "Пожертвовать"
+   },
+   "add_this_site": {
+      "message": "Добавить этот сайт"
+   },
+   "remove_this_site": {
+      "message": "Убрать этот сайт"
+   },
+   "sites_list": {
+      "message": "Список сайтов"
+   },
+   "confirm_delete": {
+      "message": "Удалить %url?"
+   },
+   "inline_downloader": {
+      "message": "Встроенный загрузчик"
+   },
+   "xhr_downloader": {
+      "message": "XHR загрузчик (старый)"
+   },
+   "fetch_downloader": {
+      "message": "Fetch загрузчик (новый)"
+   },
+   "chunk_size": {
+      "message": "Размер фрагмента"
+   }
+}

@@ -1,0 +1,140 @@
+{
+   "extDesc": {
+      "message": "Завантаження фільмів і субтитрів. Підтримує дзеркала."
+   },
+   "versionStr": {
+      "message": "версія"
+   },
+   "goToStr": {
+      "message": "Перейти"
+   },
+   "downloadBut": {
+      "message": "Кнопка «Завантажити»"
+   },
+   "downloadButDesc": {
+      "message": "Додати кнопку завантаження відео"
+   },
+   "fastFilesizeCheck": {
+      "message": "Швидка перевірка файлу"
+   },
+   "exportBut": {
+      "message": "Експорт закладок"
+   },
+   "exportStr":{
+      "message": "Експорт"
+   },
+   "importStr":{
+      "message": "Імпорт"
+   },
+   "exportButDesc": {
+      "message": "Додати кнопку експорту закладок"
+   },
+   "animationBut": {
+      "message": "Анімація"
+   },
+   "animationButDesc": {
+      "message": "Анімація появи кнопки"
+   },
+   "hideVkBut": {
+      "message": "Приховувати VK"
+   },
+   "hideVkButDesc": {
+      "message": "Приховувати блок із групою ВК"
+   },
+   "mobileMode": {
+      "message": "Режим телефону"
+   },
+   "addBut": {
+      "message": "Додати"
+   },
+   "saveBut": {
+      "message": "Зберегти"
+   },
+   "downloadStr": {
+      "message": "Завантажити"
+   },
+   "cancelDownload": {
+      "message": "Скасувати"
+   },
+   "url_prompt": {
+      "message": "Введіть url:"
+   },
+   "wrong_url": {
+      "message": "Неправильний url!"
+   },
+   "fileNamePattern": {
+      "message": "Шаблон імені файлу"
+   },
+   "pressPercentToPasteVars": {
+      "message": "Натисніть %, щоб вставити змінну"
+   },
+   "help": {
+      "message": "Допомога"
+   },
+   "movieTitle": {
+      "message": "Назва фільму"
+   },
+   "season": {
+      "message": "Сезон"
+   },
+   "episode": {
+      "message": "Епізод"
+   },
+   "translation": {
+      "message": "Переклад"
+   },
+   "origTitle": {
+      "message": "Оригінальна назва"
+   },
+   "releaseYear": {
+      "message": "Рік випуску"
+   },
+   "resolution": {
+      "message": "Якість"
+   },
+   "downloadLinkDesc": {
+      "message": "Натисніть на посилання, утримуючи клавішу Alt, щоб зберегти файл"
+   },
+   "subtitles": {
+      "message": "Субтитри"
+   },
+   "subtitlesDesc": {
+      "message": "Додати меню завантаження субтитрів"
+   },
+   "errorStr": {
+      "message": "Помилка!"
+   },
+   "vpnErrorMsg": {
+      "message": "Спробуйте скористатися VPN!"
+   },
+   "donateTitle": {
+      "message": "Подобається розширення?"
+   },
+   "donateButton": {
+      "message": "Пожертвувати"
+   },
+   "add_this_site": {
+      "message": "Додати цей сайт"
+   },
+   "remove_this_site": {
+      "message": "Видалити цей сайт"
+   },
+   "sites_list": {
+      "message": "Список сайтів"
+   },
+   "confirm_delete": {
+      "message": "Видалити %url?"
+   },
+   "inline_downloader": {
+      "message": "Вбудоване скачування"
+   },
+   "xhr_downloader": {
+      "message": "XHR завантажувач (старий)"
+   },
+   "fetch_downloader": {
+      "message": "Fetch завантажувач (новий)"
+   },
+   "chunk_size": {
+      "message": "Розмір фрагменту"
+   }
+}

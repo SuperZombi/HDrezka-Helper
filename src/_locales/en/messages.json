@@ -1,0 +1,140 @@
+{
+   "extDesc": {
+      "message": "Downloads movies and subtitles. Supports mirrors."
+   },
+   "versionStr": {
+      "message": "version"
+   },
+   "goToStr": {
+      "message": "Open"
+   },
+   "downloadBut": {
+      "message": "«Download» button"
+   },
+   "downloadButDesc": {
+      "message": "Add video download button"
+   },
+   "fastFilesizeCheck": {
+      "message": "Fast file check"
+   },
+   "exportBut": {
+      "message": "Export Favorites"
+   },
+   "exportStr":{
+      "message": "Export"
+   },
+   "importStr":{
+      "message": "Import"
+   },
+   "exportButDesc": {
+      "message": "Add an export favorites button"
+   },
+   "animationBut": {
+      "message": "Animation"
+   },
+   "animationButDesc": {
+      "message": "Button appearance animation"
+   },
+   "hideVkBut": {
+      "message": "Hide VK"
+   },
+   "hideVkButDesc": {
+      "message": "Hide block with VK group"
+   },
+   "mobileMode": {
+      "message": "Mobile mode"
+   },
+   "addBut": {
+      "message": "Add"
+   },
+   "saveBut": {
+      "message": "Save"
+   },
+   "downloadStr": {
+      "message": "Download"
+   },
+   "cancelDownload": {
+      "message": "Cancel"
+   },
+   "url_prompt": {
+      "message": "Enter url:"
+   },
+   "wrong_url": {
+      "message": "Wrong url!"
+   },
+   "fileNamePattern": {
+      "message": "File name pattern"
+   },
+   "pressPercentToPasteVars": {
+      "message": "Press % to insert var"
+   },
+   "help": {
+      "message": "Help"
+   },
+   "movieTitle": {
+      "message": "Movie title"
+   },
+   "season": {
+      "message": "Season"
+   },
+   "episode": {
+      "message": "Episode"
+   },
+   "translation": {
+      "message": "Translation"
+   },
+   "resolution": {
+      "message": "Resolution"
+   },
+   "origTitle": {
+      "message": "Original title"
+   },
+   "releaseYear": {
+      "message": "Release year"
+   },
+   "downloadLinkDesc": {
+      "message": "Alt click on the link to save the file"
+   },
+   "subtitles": {
+      "message": "Subtitles"
+   },
+   "subtitlesDesc": {
+      "message": "Add subtitles download menu"
+   },
+   "errorStr": {
+      "message": "Error!"
+   },
+   "vpnErrorMsg": {
+      "message": "Try using a VPN!"
+   },
+   "donateTitle": {
+      "message": "Enjoying this extension?"
+   },
+   "donateButton": {
+      "message": "Donate"
+   },
+   "add_this_site": {
+      "message": "Add this website"
+   },
+   "remove_this_site": {
+      "message": "Remove this website"
+   },
+   "sites_list": {
+      "message": "Websites list"
+   },
+   "confirm_delete": {
+      "message": "Delete %url?"
+   },
+   "inline_downloader": {
+      "message": "Inline downloader"
+   },
+   "xhr_downloader": {
+      "message": "XHR downloader (old)"
+   },
+   "fetch_downloader": {
+      "message": "Fetch downloader (new)"
+   },
+   "chunk_size": {
+      "message": "Chunk size"
+   }
+}
