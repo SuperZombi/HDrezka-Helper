@@ -540,6 +540,20 @@ function MainScript(chrome_i18n) {
 		percentage.style.marginLeft = "5px"
 		percentage.textContent = "0%"
 
+		const retry = document.createElement("div")
+		retry.title = chrome_i18n.downloadStr
+		retry.textContent = "↻"
+		retry.style.display = "none"
+		retry.style.alignItems = "center"
+		retry.style.marginLeft = "5px"
+		retry.style.cursor = "pointer"
+		retry.style.color = "white"
+		retry.style.fontSize = "16px"
+		retry.onclick = event=>{
+			event.stopPropagation()
+			retryDownload(entry.href)
+		}
+
 		const close_area = document.createElement("div")
 		close_area.title = chrome_i18n.cancelDownload
 		close_area.style.display = "flex"
@@ -563,11 +577,13 @@ function MainScript(chrome_i18n) {
 
 		div.appendChild(progress)
 		div.appendChild(percentage)
+		div.appendChild(retry)
 		div.appendChild(close_area)
 
 		entry.element = div
 		entry.progress = progress
 		entry.percentage = percentage
+		entry.retry = retry
 		return div
 	}
 
@@ -592,7 +608,7 @@ function MainScript(chrome_i18n) {
 
 	function startInlineDownload(href, quality, fileName){
 		if (findActiveDownload(href, quality)) return
-		const entry = { href, quality, fileName, abort: null }
+		const entry = { href, quality, fileName, abort: null, status: "downloading" }
 		activeDownloads.set(href, entry)
 		buildDownloadArea(entry)
 		mountActiveDownloads()
@@ -606,7 +622,7 @@ function MainScript(chrome_i18n) {
 				entry.percentage.textContent = percent + "%"
 			}
 		}
-		const finish = _=>finishDownload(href)
+		const finish = result=>finishDownload(href, result)
 		if (args.downloader_type == "fetch"){
 			entry.abort = videoDownloadV3(href, fileName, on_progress, finish)
 		}
@@ -629,8 +645,30 @@ function MainScript(chrome_i18n) {
 		removeDownload(href)
 	}
 
-	function finishDownload(href){
+	function finishDownload(href, result){
+		const entry = activeDownloads.get(href)
+		if (!entry) return
+		entry.abort = null
+		if (result?.status === "error"){
+			entry.status = "error"
+			entry.error = result.error
+			console.error("[HDrezka Helper] download failed:", href, result.error)
+			entry.progress.style.display = "none"
+			entry.percentage.textContent = chrome_i18n.errorStr
+			entry.percentage.title = String(result.error?.message || result.error || "")
+			entry.retry.style.display = "flex"
+			return
+		}
 		removeDownload(href)
+	}
+
+	function retryDownload(href, freshHref){
+		const entry = activeDownloads.get(href)
+		if (!entry || entry.status !== "error") return
+		activeDownloads.delete(href)
+		entry.element.remove()
+		const target = freshHref || entry.href
+		startInlineDownload(target, entry.quality, entry.fileName, entry.size)
 	}
 
 	function makeLink(title, href, size){
@@ -642,7 +680,11 @@ function MainScript(chrome_i18n) {
 			a.title = chrome_i18n.downloadStr
 			a.onclick = event=>{
 				event.stopPropagation()
-				if (findActiveDownload(href, title)) return
+				const existing = findActiveDownload(href, title)
+				if (existing){
+					if (existing.status === "error") retryDownload(existing.href, href)
+					return
+				}
 				let season, episode, translation, origName;
 				let el = document.querySelector("#simple-episodes-tabs .active")
 				if (el){
@@ -793,29 +835,43 @@ function MainScript(chrome_i18n) {
 		document.addEventListener("click", window.__hdrezkaHelperMenuClick, true)
 	}
 
-	function videoDownloadV2(url, filename, on_progress, on_complete){
+	function videoDownloadV2(url, filename, on_progress, on_finish){
 		let xhr = new XMLHttpRequest();
+		let finalized = false;
+		function finalize(result){
+			if (finalized) return
+			finalized = true
+			on_finish?.(result)
+		}
 		xhr.open('GET', url, true);
 		xhr.responseType = 'blob';
 		xhr.onprogress = prog=>{
-			on_progress(Math.round((prog.loaded / prog.total) * 100))
+			if (prog.lengthComputable && prog.total > 0){
+				on_progress(Math.round((prog.loaded / prog.total) * 100))
+			} else {
+				on_progress(null, prog.loaded)
+			}
 		}
 		xhr.onload = function () {
+			if (xhr.status < 200 || xhr.status >= 300){
+				finalize({status: "error", error: new Error("HTTP " + xhr.status)})
+				return
+			}
 			window.URL = window.URL || window.webkitURL;
 			let file = new Blob([xhr.response], { type : 'application/octet-stream' });
 			let a_el = document.createElement('a')
 			a_el.href = window.URL.createObjectURL(file);
 			a_el.download = `${filename}.mp4`;
 			a_el.click();
-			setTimeout(function(){
-				on_complete()
-			}, 1000)
+			finalize({status: "done"})
 		};
+		xhr.onerror = _=>finalize({status: "error", error: new Error("Network error")})
+		xhr.onabort = _=>finalize({status: "cancelled"})
 		xhr.send()
 		return ()=>{xhr.abort()}
 	}
 
-	function videoDownloadV3(url, fileName, on_progress, on_complete){
+	function videoDownloadV3(url, fileName, on_progress, on_finish){
 		let canDownload = true;
 		let _blobs = [];
 		let _next_offset = 0;
@@ -824,6 +880,13 @@ function MainScript(chrome_i18n) {
 		let filesize = 0;
 		const controller = new AbortController();
 		const supportsFileSystemAccess = "showSaveFilePicker" in window;
+		let finalized = false;
+
+		function finalize(result){
+			if (finalized) return
+			finalized = true
+			on_finish?.(result)
+		}
 
 		function reportProgress(){
 			if (filesize){
@@ -865,10 +928,12 @@ function MainScript(chrome_i18n) {
 			try{
 				writable = await openWritable()
 			} catch(err){
-				if (err.name !== "AbortError"){
-					console.error(err.name, err.message)
+				if (err.name === "AbortError"){
+					finalize({status: "cancelled"})
+					return
 				}
-				if (canDownload) on_complete()
+				console.error(err.name, err.message)
+				finalize({status: "error", error: err})
 				return
 			}
 			if (!canDownload) return
@@ -914,12 +979,16 @@ function MainScript(chrome_i18n) {
 			} else {
 				save()
 			}
-			on_complete()
+			finalize({status: "done"})
 		}
 
 		start().catch(reason=>{
+			if (!canDownload || reason?.name === "AbortError"){
+				finalize({status: "cancelled"})
+				return
+			}
 			console.error(reason)
-			if (canDownload) on_complete()
+			finalize({status: "error", error: reason})
 		})
 		return ()=>{canDownload = false;controller.abort()}
 	}
