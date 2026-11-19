@@ -475,7 +475,7 @@ function MainScript(chrome_i18n) {
 					if (size === null){
 						console.error({"_": "Error", "name": quality, "url": link})
 					} else{
-						let element = makeLink(quality, link, formatBytes(size, 1));
+						let element = makeLink(quality, link, Number(size));
 						root.appendChild(element);
 						break
 					}
@@ -606,9 +606,9 @@ function MainScript(chrome_i18n) {
 		section.style.display = section.children.length ? "block" : "none"
 	}
 
-	function startInlineDownload(href, quality, fileName){
+	function startInlineDownload(href, quality, fileName, size){
 		if (findActiveDownload(href, quality)) return
-		const entry = { href, quality, fileName, abort: null, status: "downloading" }
+		const entry = { href, quality, fileName, size, abort: null, status: "downloading" }
 		activeDownloads.set(href, entry)
 		buildDownloadArea(entry)
 		mountActiveDownloads()
@@ -623,11 +623,11 @@ function MainScript(chrome_i18n) {
 			}
 		}
 		const finish = result=>finishDownload(href, result)
-		if (args.downloader_type == "fetch"){
-			entry.abort = videoDownloadV3(href, fileName, on_progress, finish)
-		}
-		else if (args.downloader_type == "xhr") {
+		if (args.downloader_type == "xhr"){
 			entry.abort = videoDownloadV2(href, fileName, on_progress, finish)
+		}
+		else {
+			entry.abort = videoDownloadV3(href, fileName, size, on_progress, finish)
 		}
 	}
 
@@ -705,7 +705,7 @@ function MainScript(chrome_i18n) {
 				let year = document.querySelector('.b-content__main .b-post__info a[href*="/year/"]')?.getAttribute("href")?.match(/\d{4}/)?.[0]
 				let targetFileName = buildFileName(name, origName, season, episode, translation, title, year)
 
-				startInlineDownload(href, title, targetFileName)
+				startInlineDownload(href, title, targetFileName, size)
 			}
 		}
 		else{
@@ -734,7 +734,7 @@ function MainScript(chrome_i18n) {
 		span.textContent = title
 		let span2 = document.createElement("span")
 		span2.style.float = "right"
-		span2.textContent = size
+		span2.textContent = size > 0 ? formatBytes(size, 1) : ""
 
 		a.appendChild(span)
 		a.appendChild(span2)
@@ -767,8 +767,7 @@ function MainScript(chrome_i18n) {
 			let temp = e.split("[")[1].split("]");
 			let lang = temp[0];
 			let link = temp[1];
-			let size = await getFileSize(link, args.fast_filesize) || 0;
-			size = formatBytes(size, 1);
+			let size = Number(await getFileSize(link, args.fast_filesize)) || 0;
 			let element = makeLink(lang, link, size);
 			details.appendChild(element);
 		})
@@ -871,7 +870,7 @@ function MainScript(chrome_i18n) {
 		return ()=>{xhr.abort()}
 	}
 
-	function videoDownloadV3(url, fileName, on_progress, on_finish){
+	function videoDownloadV3(url, fileName, size, on_progress, on_finish){
 		let canDownload = true;
 		let _blobs = [];
 		let _next_offset = 0;
@@ -894,6 +893,16 @@ function MainScript(chrome_i18n) {
 			} else {
 				on_progress(null, downloaded)
 			}
+		}
+
+		function getTotalSize(res){
+			const range = res.headers.get("Content-Range")
+			if (range){
+				const total = parseInt(range.split("/").pop())
+				if (Number.isFinite(total) && total > 0) return total
+			}
+			const length = parseInt(res.headers.get("Content-Length"))
+			if (Number.isFinite(length) && length > 0) return length
 		}
 
 		function save(){
@@ -922,7 +931,7 @@ function MainScript(chrome_i18n) {
 		}
 
 		async function start(){
-			filesize = Number(await getFileSize(url)) || 0
+			filesize = Number(size) || Number(await getFileSize(url)) || 0
 			if (!canDownload) return
 			let writable = null
 			try{
@@ -941,15 +950,23 @@ function MainScript(chrome_i18n) {
 			const unknownSize = !filesize
 			while (canDownload && (unknownSize ? _next_offset === 0 : _next_offset < filesize)){
 				const headers = unknownSize ? {} : {
-					Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize)}`
+					Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize) - 1}`
 				}
 				const res = await fetch(url, {
 					signal: controller.signal,
 					method: "GET",
 					headers
 				})
+				if (res.status === 416){
+					if (_next_offset > 0) break
+					throw new Error(`Range not satisfiable: ${_next_offset}/${filesize}`)
+				}
 				if (![200, 206].includes(res.status)){
 					throw new Error("Not 200/206 response: " + res.status)
+				}
+				if (unknownSize){
+					const total = getTotalSize(res)
+					if (total) filesize = total
 				}
 				const reader = res.body.getReader()
 				let received = 0
@@ -994,23 +1011,33 @@ function MainScript(chrome_i18n) {
 	}
 
 	async function getFileSize(url, fast=false) {
-		async function makeRequest(method) {
-			let args = {}
+		async function makeRequest(method, headers={}) {
 			let controller = new AbortController();
 			try {
 				let resp = await fetch(url, {
 					method: method,
+					headers: headers,
 					signal: controller.signal
 				})
+				const range = resp.headers.get('Content-Range')
+				const length = resp.headers.get('Content-Length')
 				controller.abort();
-				return resp.headers.get('Content-Length') || null
+				if (range){
+					const total = parseInt(range.split("/").pop())
+					if (Number.isFinite(total) && total > 0) return total
+				}
+				if (length){
+					const total = parseInt(length)
+					if (Number.isFinite(total) && total > 0) return total
+				}
+				return null
 			} catch (e){
 				return null;
 			}
 		}
 		let size = await makeRequest('HEAD')
 		if (size === null && !fast) {
-			return await makeRequest('GET')
+			return await makeRequest('GET', {Range: 'bytes=0-0'})
 		}
 		return size
 	}
