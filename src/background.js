@@ -930,73 +930,83 @@ function MainScript(chrome_i18n) {
 			return await handle.createWritable()
 		}
 
+		async function discardWritable(writable){
+			if (!writable) return
+			try{
+				if (typeof writable.abort === "function") await writable.abort()
+				else await writable.close()
+			} catch(_){}
+		}
+
 		async function start(){
 			filesize = Number(size) || Number(await getFileSize(url)) || 0
 			if (!canDownload) return
 			let writable = null
 			try{
 				writable = await openWritable()
-			} catch(err){
-				if (err.name === "AbortError"){
-					finalize({status: "cancelled"})
+				if (!canDownload){
+					await discardWritable(writable)
 					return
 				}
-				console.error(err.name, err.message)
-				finalize({status: "error", error: err})
-				return
-			}
-			if (!canDownload) return
 
-			const unknownSize = !filesize
-			while (canDownload && (unknownSize ? _next_offset === 0 : _next_offset < filesize)){
-				const headers = unknownSize ? {} : {
-					Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize) - 1}`
-				}
-				const res = await fetch(url, {
-					signal: controller.signal,
-					method: "GET",
-					headers
-				})
-				if (res.status === 416){
-					if (_next_offset > 0) break
-					throw new Error(`Range not satisfiable: ${_next_offset}/${filesize}`)
-				}
-				if (![200, 206].includes(res.status)){
-					throw new Error("Not 200/206 response: " + res.status)
-				}
-				if (unknownSize){
-					const total = getTotalSize(res)
-					if (total) filesize = total
-				}
-				const reader = res.body.getReader()
-				let received = 0
-				while (canDownload){
-					const {done, value} = await reader.read()
-					if (done) break
-					received += value.byteLength
-					downloaded += value.byteLength
-					_next_offset = downloaded
-					reportProgress()
-					if (writable){
-						await writable.write(value)
-					} else {
-						_blobs.push(value)
+				const unknownSize = !filesize
+				while (canDownload && (unknownSize ? _next_offset === 0 : _next_offset < filesize)){
+					const headers = unknownSize ? {} : {
+						Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize) - 1}`
 					}
+					const res = await fetch(url, {
+						signal: controller.signal,
+						method: "GET",
+						headers
+					})
+					if (res.status === 416){
+						if (_next_offset > 0) break
+						throw new Error(`Range not satisfiable: ${_next_offset}/${filesize}`)
+					}
+					if (![200, 206].includes(res.status)){
+						throw new Error("Not 200/206 response: " + res.status)
+					}
+					if (unknownSize){
+						const total = getTotalSize(res)
+						if (total) filesize = total
+					}
+					const reader = res.body.getReader()
+					let received = 0
+					while (canDownload){
+						const {done, value} = await reader.read()
+						if (done) break
+						received += value.byteLength
+						downloaded += value.byteLength
+						_next_offset = downloaded
+						reportProgress()
+						if (writable){
+							await writable.write(value)
+						} else {
+							_blobs.push(value)
+						}
+					}
+					reader.cancel().catch(_=>{})
+					if (!canDownload) break
+					if (received === 0){
+						throw new Error("Empty response")
+					}
+					if (unknownSize) break
 				}
-				reader.cancel().catch(_=>{})
-				if (!canDownload) return
-				if (received === 0){
-					throw new Error("Empty response")
-				}
-				if (unknownSize) break
-			}
 
-			if (writable){
-				await writable.close()
-			} else {
-				save()
+				if (!canDownload){
+					await discardWritable(writable)
+					return
+				}
+				if (writable){
+					await writable.close()
+				} else {
+					save()
+				}
+				finalize({status: "done"})
+			} catch(err){
+				await discardWritable(writable)
+				throw err
 			}
-			finalize({status: "done"})
 		}
 
 		start().catch(reason=>{
