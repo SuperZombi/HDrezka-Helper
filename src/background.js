@@ -116,6 +116,7 @@ function MainScript(chrome_i18n) {
 
 	let menuOpen = false
 	let menuHideTimer = null
+	const activeDownloads = new Map()
 
 	if (args.hideVK){ hideVK() }
 
@@ -392,6 +393,13 @@ function MainScript(chrome_i18n) {
 			body.style.width = "100%"
 			body.style.paddingTop = "5px"
 			
+			const active = document.createElement("div")
+			active.className = "download-menu-active"
+			active.style.display = "none"
+			active.style.borderTop = "1px solid gray"
+			active.style.marginTop = "4px"
+			active.style.paddingTop = "4px"
+
 			const popup = document.createElement("div")
 			popup.className = "download-menu-popup"
 			popup.style.position = "absolute"
@@ -410,6 +418,7 @@ function MainScript(chrome_i18n) {
 
 			menu.appendChild(header)
 			menu.appendChild(body)
+			menu.appendChild(active)
 			menu.appendChild(popup)
 			menu.onclick = event=>event.stopPropagation()
 			document.getElementById("send-video-issue").parentNode.appendChild(menu)
@@ -434,6 +443,7 @@ function MainScript(chrome_i18n) {
 	function updateDownloadMenuBody(content=null){
 		if (downloadMenuExists()){
 			document.querySelector("#downloadMenu .download-menu-body").replaceChildren(...content?.children || [])
+			mountActiveDownloads()
 		}
 	}
 	function updateDownloadMenuPopup(content=null, visible=true){
@@ -507,94 +517,153 @@ function MainScript(chrome_i18n) {
 		}else{return "video"}
 	}
 
+	function findActiveDownload(href, quality){
+		const byHref = activeDownloads.get(href)
+		if (byHref) return byHref
+		for (const entry of activeDownloads.values()){
+			if (entry.quality === quality) return entry
+		}
+	}
+
+	function buildDownloadArea(entry){
+		const div = document.createElement("span")
+		div.className = "download-area"
+		div.style.display = "flex"
+		div.style.alignItems = "center"
+		div.style.padding = "6px 0"
+
+		const progress = document.createElement("progress")
+		progress.style.width = "100%"
+		progress.max = 100;
+
+		const percentage = document.createElement("span")
+		percentage.style.marginLeft = "5px"
+		percentage.textContent = "0%"
+
+		const close_area = document.createElement("div")
+		close_area.title = chrome_i18n.cancelDownload
+		close_area.style.display = "flex"
+		close_area.style.marginLeft = "5px"
+
+		const close_but = closeSVG()
+		close_but.style.borderRadius = "50%"
+		close_but.style.width = "20px";
+		close_but.style.transition = "0.25s"
+		close_but.onmouseover = _=>{
+			close_but.setAttribute("fill", "#c80000")
+		}
+		close_but.onmouseout = _=>{
+			close_but.setAttribute("fill", "red")
+		}
+		close_but.onclick = event=>{
+			event.stopPropagation()
+			cancelDownload(entry.href)
+		}
+		close_area.appendChild(close_but)
+
+		div.appendChild(progress)
+		div.appendChild(percentage)
+		div.appendChild(close_area)
+
+		entry.element = div
+		entry.progress = progress
+		entry.percentage = percentage
+		return div
+	}
+
+	function mountActiveDownloads(){
+		const menu = getDownloadMenu()
+		if (!menu) return
+		const section = menu.querySelector(".download-menu-active")
+		if (!section) return
+		const rows = [...menu.querySelectorAll(".download-menu-body a[data-download-href]")]
+		section.replaceChildren()
+		for (const entry of activeDownloads.values()){
+			const row = rows.find(el => el.dataset.downloadHref === entry.href) ||
+				rows.find(el => el.dataset.downloadQuality === entry.quality)
+			if (row){
+				row.appendChild(entry.element)
+			} else {
+				section.appendChild(entry.element)
+			}
+		}
+		section.style.display = section.children.length ? "block" : "none"
+	}
+
+	function startInlineDownload(href, quality, fileName){
+		if (findActiveDownload(href, quality)) return
+		const entry = { href, quality, fileName, abort: null }
+		activeDownloads.set(href, entry)
+		buildDownloadArea(entry)
+		mountActiveDownloads()
+
+		const on_progress = (percent, bytes)=>{
+			if (percent === null){
+				entry.progress.removeAttribute("value")
+				entry.percentage.textContent = formatBytes(bytes || 0, 1)
+			} else {
+				entry.progress.value = percent
+				entry.percentage.textContent = percent + "%"
+			}
+		}
+		const finish = _=>finishDownload(href)
+		if (args.downloader_type == "fetch"){
+			entry.abort = videoDownloadV3(href, fileName, on_progress, finish)
+		}
+		else if (args.downloader_type == "xhr") {
+			entry.abort = videoDownloadV2(href, fileName, on_progress, finish)
+		}
+	}
+
+	function removeDownload(href){
+		const entry = activeDownloads.get(href)
+		if (!entry) return
+		activeDownloads.delete(href)
+		entry.element.remove()
+		mountActiveDownloads()
+	}
+
+	function cancelDownload(href){
+		const entry = activeDownloads.get(href)
+		entry?.abort?.()
+		removeDownload(href)
+	}
+
+	function finishDownload(href){
+		removeDownload(href)
+	}
+
 	function makeLink(title, href, size){
 		let filename = href.split('/').pop()
 		let a = document.createElement("a")
+		a.dataset.downloadHref = href
+		a.dataset.downloadQuality = title
 		if (args.inline_downloader){
 			a.title = chrome_i18n.downloadStr
 			a.onclick = event=>{
 				event.stopPropagation()
-				if (!a.getAttribute("blocked")){
-					a.setAttribute("blocked", true)
-					let season, episode, translation, origName;
-					let el = document.querySelector("#simple-episodes-tabs .active")
-					if (el){
-						season = el.getAttribute("data-season_id")
-						episode = el.getAttribute("data-episode_id")
-					}
-					let el2 = document.querySelector("#translators-list .active")
-					if (el2){
-						translation = el2.textContent.trim()
-					}
-					let name = document.querySelector('.b-content__main .b-post__title').textContent.split("/")[0].trim()
-					let origNameEl = document.querySelector('.b-content__main .b-post__origtitle')
-					if (origNameEl){
-						origName = origNameEl.textContent.split("/")[0].trim()
-					} else{
-						origName = name
-					}
-					let year = document.querySelector('.b-content__main .b-post__info a[href*="/year/"]')?.getAttribute("href")?.match(/\d{4}/)?.[0]
-					let targetFileName = buildFileName(name, origName, season, episode, translation, title, year)
-
-					let div = document.createElement("span")
-					div.className = "download-area"
-					div.style.display = "flex"
-					div.style.alignItems = "center"
-					div.style.padding = "6px 0"
-					let progress = document.createElement("progress")
-					progress.style.width = "100%"
-					progress.max = 100;
-					let percentage = document.createElement("span")
-					percentage.style.marginLeft = "5px"
-					percentage.textContent = "0%"
-					let close_area = document.createElement("div")
-					close_area.title = chrome_i18n.cancelDownload
-					close_area.style.display = "flex"
-					close_area.style.marginLeft = "5px"
-					let close_but = closeSVG()
-					close_but.style.borderRadius = "50%"
-					close_but.style.width = "20px";
-					close_but.style.transition = "0.25s"
-					close_but.onmouseover = _=>{
-						close_but.setAttribute("fill", "#c80000")
-					}
-					close_but.onmouseout = _=>{
-						close_but.setAttribute("fill", "red")
-					}
-					close_area.appendChild(close_but)
-					div.appendChild(progress)
-					div.appendChild(percentage)
-					div.appendChild(close_area)
-					a.appendChild(div)
-
-					let on_progress = (percent, bytes)=>{
-						if (percent === null){
-							progress.removeAttribute("value")
-							percentage.textContent = formatBytes(bytes || 0, 1)
-						} else {
-							progress.value = percent;
-							percentage.textContent = percent + "%"
-						}
-					}
-					let finish = _=>{
-						div.remove()
-						a.style.background = null
-						setTimeout(function(){
-							a.removeAttribute("blocked")
-						}, 100)
-					}
-					let abort;
-					if (args.downloader_type == "fetch"){
-						abort = videoDownloadV3(href, targetFileName, on_progress, finish)
-					}
-					else if (args.downloader_type == "xhr") {
-						abort = videoDownloadV2(href, targetFileName, on_progress, finish)
-					}
-					close_but.onclick = _=>{
-						abort?.()
-						finish()
-					}
+				if (findActiveDownload(href, title)) return
+				let season, episode, translation, origName;
+				let el = document.querySelector("#simple-episodes-tabs .active")
+				if (el){
+					season = el.getAttribute("data-season_id")
+					episode = el.getAttribute("data-episode_id")
 				}
+				let el2 = document.querySelector("#translators-list .active")
+				if (el2){
+					translation = el2.textContent.trim()
+				}
+				let name = document.querySelector('.b-content__main .b-post__title').textContent.split("/")[0].trim()
+				let origNameEl = document.querySelector('.b-content__main .b-post__origtitle')
+				if (origNameEl){
+					origName = origNameEl.textContent.split("/")[0].trim()
+				} else{
+					origName = name
+				}
+				let year = document.querySelector('.b-content__main .b-post__info a[href*="/year/"]')?.getAttribute("href")?.match(/\d{4}/)?.[0]
+				let targetFileName = buildFileName(name, origName, season, episode, translation, title, year)
+
+				startInlineDownload(href, title, targetFileName)
 			}
 		}
 		else{
