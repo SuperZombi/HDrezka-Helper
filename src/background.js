@@ -114,6 +114,9 @@ function beforeLoaded(args){
 function MainScript(chrome_i18n) {
 	var args = chrome_i18n.args;
 
+	let menuOpen = false
+	let menuHideTimer = null
+
 	if (args.hideVK){ hideVK() }
 
 	function getFilmInfo(){
@@ -346,7 +349,7 @@ function MainScript(chrome_i18n) {
 			button.onmouseout = function(){
 				button.style.background = "#2d2d2d"
 			}
-			button.onclick = show_download_menu
+			button.onclick = toggleDownloadMenu
 			parent.parentNode.insertBefore(button, parent);
 		}
 		if (!document.getElementById("downloadMenu")){
@@ -408,12 +411,14 @@ function MainScript(chrome_i18n) {
 			menu.appendChild(header)
 			menu.appendChild(body)
 			menu.appendChild(popup)
+			menu.onclick = event=>event.stopPropagation()
 			document.getElementById("send-video-issue").parentNode.appendChild(menu)
 		}
 		else{
 			updateDownloadMenuHeader()
 			updateDownloadMenuBody(LOADER())
 		}
+		registerMenuClickHandler()
 	}
 	function downloadMenuExists(){
 		if (document.getElementById("downloadMenu")){return true}
@@ -507,7 +512,8 @@ function MainScript(chrome_i18n) {
 		let a = document.createElement("a")
 		if (args.inline_downloader){
 			a.title = chrome_i18n.downloadStr
-			a.onclick = async _=>{
+			a.onclick = async event=>{
+				event.stopPropagation()
 				if (!a.getAttribute("blocked")){
 					a.setAttribute("blocked", true)
 					let season, episode, translation, origName;
@@ -653,40 +659,64 @@ function MainScript(chrome_i18n) {
 		return details
 	}
 
-	var timer;
-	function show_download_menu(){
-		let div = document.getElementById("downloadMenu")
-		setTimeout(function(){
-			document.body.onclick = hide_download_menu
-		}, 50)
-		if (div.style.display == "none"){
-			div.style.display = "flex"
-			setTimeout(function(){
-				div.style.transform = "scale(1)"
-				div.style.opacity = 1
-			}, 10)
-		}
-		else{
-			if (timer) {
-				clearTimeout(timer);
-				div.style.transform = "scale(1)"
-				div.style.opacity = 1
-			}
-		}
+	function getDownloadMenu(){
+		return document.getElementById("downloadMenu")
 	}
-	function hide_download_menu(event){
-		let div = document.getElementById("downloadMenu")
-		let path = event.path || (event.composedPath && event.composedPath());
-		if (!path.includes(div)){
-			div.style.transform = "scale(0)"
-			div.style.opacity = 0
-			setTimeout(function(){
-				document.body.onclick = ""
-			}, 50)
-			timer = setTimeout(function(){
-				div.style.display = "none"
-			}, 400)
+
+	function openDownloadMenu(){
+		const div = getDownloadMenu()
+		if (!div) return
+		if (menuHideTimer){
+			clearTimeout(menuHideTimer)
+			menuHideTimer = null
 		}
+		menuOpen = true
+		div.style.display = "flex"
+		requestAnimationFrame(_=>{
+			div.style.transform = "scale(1)"
+			div.style.opacity = 1
+		})
+	}
+
+	function closeDownloadMenu(){
+		const div = getDownloadMenu()
+		if (!div) return
+		menuOpen = false
+		div.style.transform = "scale(0)"
+		div.style.opacity = 0
+		if (menuHideTimer) clearTimeout(menuHideTimer)
+		menuHideTimer = setTimeout(_=>{
+			menuHideTimer = null
+			if (!menuOpen){
+				div.style.display = "none"
+			}
+		}, 400)
+	}
+
+	function toggleDownloadMenu(event){
+		if (event) event.stopPropagation()
+		if (menuOpen) closeDownloadMenu()
+		else openDownloadMenu()
+	}
+
+	function onDocumentClick(event){
+		const div = getDownloadMenu()
+		if (!div || !menuOpen) return
+		const path = event.composedPath ? event.composedPath() : []
+		if (path.includes(div)) return
+		const button = document.getElementById("downloadButton")
+		if (button && path.includes(button)) return
+		closeDownloadMenu()
+	}
+
+	function registerMenuClickHandler(){
+		if (window.__hdrezkaHelperMenuClick){
+			document.removeEventListener("click", window.__hdrezkaHelperMenuClick, true)
+		}
+		const div = getDownloadMenu()
+		menuOpen = !!div && div.style.display !== "none"
+		window.__hdrezkaHelperMenuClick = onDocumentClick
+		document.addEventListener("click", window.__hdrezkaHelperMenuClick, true)
 	}
 
 	function videoDownloadV2(url, filename, on_progress, on_complete){
