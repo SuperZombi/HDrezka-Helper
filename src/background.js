@@ -114,6 +114,11 @@ function beforeLoaded(args){
 function MainScript(chrome_i18n) {
 	var args = chrome_i18n.args;
 
+	let menuOpen = false
+	let menuHideTimer = null
+	let menuBuildId = 0
+	const activeDownloads = new Map()
+
 	if (args.hideVK){ hideVK() }
 
 	function getFilmInfo(){
@@ -232,6 +237,7 @@ function MainScript(chrome_i18n) {
 		createButton()
 		const film_info = getFilmInfo()
 		console.table(film_info)
+		const buildId = ++menuBuildId
 		updateDownloadMenuHeader(
 			[film_info.season?.name, film_info.episode?.name].filter(Boolean).join(' • ') ||
 			film_info.translator?.name || film_info.title
@@ -246,8 +252,9 @@ function MainScript(chrome_i18n) {
 				action: film_info.type == "video.movie" ? "get_movie" : "get_stream"
 			}
 		}).then(data => {
-			createDownloadMenu(data)
+			createDownloadMenu(data, buildId)
 		}).catch(err=>{
+			if (buildId !== menuBuildId) return
 			console.error(err)
 			vpnAlert()
 		})
@@ -346,7 +353,7 @@ function MainScript(chrome_i18n) {
 			button.onmouseout = function(){
 				button.style.background = "#2d2d2d"
 			}
-			button.onclick = show_download_menu
+			button.onclick = toggleDownloadMenu
 			parent.parentNode.insertBefore(button, parent);
 		}
 		if (!document.getElementById("downloadMenu")){
@@ -389,6 +396,13 @@ function MainScript(chrome_i18n) {
 			body.style.width = "100%"
 			body.style.paddingTop = "5px"
 			
+			const active = document.createElement("div")
+			active.className = "download-menu-active"
+			active.style.display = "none"
+			active.style.borderTop = "1px solid gray"
+			active.style.marginTop = "4px"
+			active.style.paddingTop = "4px"
+
 			const popup = document.createElement("div")
 			popup.className = "download-menu-popup"
 			popup.style.position = "absolute"
@@ -407,13 +421,16 @@ function MainScript(chrome_i18n) {
 
 			menu.appendChild(header)
 			menu.appendChild(body)
+			menu.appendChild(active)
 			menu.appendChild(popup)
+			menu.onclick = event=>event.stopPropagation()
 			document.getElementById("send-video-issue").parentNode.appendChild(menu)
 		}
 		else{
 			updateDownloadMenuHeader()
 			updateDownloadMenuBody(LOADER())
 		}
+		registerMenuClickHandler()
 	}
 	function downloadMenuExists(){
 		if (document.getElementById("downloadMenu")){return true}
@@ -429,6 +446,7 @@ function MainScript(chrome_i18n) {
 	function updateDownloadMenuBody(content=null){
 		if (downloadMenuExists()){
 			document.querySelector("#downloadMenu .download-menu-body").replaceChildren(...content?.children || [])
+			mountActiveDownloads()
 		}
 	}
 	function updateDownloadMenuPopup(content=null, visible=true){
@@ -440,42 +458,52 @@ function MainScript(chrome_i18n) {
 		}
 	}
 
-	async function createDownloadMenu(data){
-		if (data.url){
-			const array = clearTrash(data.url).split(",")
-			let seen = [];
-			const result = array.map(e => {
-				let temp = e.split("[")[1].split("]");
-				let quality = temp[0].replace(/<[^>]*>/g, "").trim();
-				let links = temp[1].split(" or ").map(x => x.trim())
-					.filter(x => x.endsWith(".mp4") && !seen.includes(x));
-				links.forEach(link => seen.push(link));
-				return links.length ? { [quality]: links } : null;
-			}).filter(Boolean).reduce((a, b) => Object.assign(a, b), {});
+	async function createDownloadMenu(data, buildId){
+		if (!data.url) return
+		const array = clearTrash(data.url).split(",")
+		let seen = [];
+		const result = array.map(e => {
+			let temp = e.split("[")[1].split("]");
+			let quality = temp[0].replace(/<[^>]*>/g, "").trim();
+			let links = temp[1].split(" or ").map(x => x.trim())
+				.filter(x => x.endsWith(".mp4") && !seen.includes(x));
+			links.forEach(link => seen.push(link));
+			return links.length ? { [quality]: links } : null;
+		}).filter(Boolean).reduce((a, b) => Object.assign(a, b), {});
 
-			const root = document.createElement("div")
-			for (let [quality, links] of Object.entries(result)) {
-				for (let link of links){
-					let size = await getFileSize(link, args.fast_filesize);
-					if (size === null){
-						console.error({"_": "Error", "name": quality, "url": link})
-					} else{
-						let element = makeLink(quality, link, formatBytes(size, 1));
-						root.appendChild(element);
-						break
-					}
-				}
+		// Ask every mirror for its size at once instead of one HEAD after
+		// another: the panel used to stay on the loader for a second or more.
+		const candidates = []
+		for (const [quality, links] of Object.entries(result)) {
+			for (const link of links) candidates.push({ quality, link })
+		}
+		if (buildId !== menuBuildId) return
+		const sizes = await Promise.all(
+			candidates.map(({ link }) => getFileSize(link, args.fast_filesize))
+		)
+		if (buildId !== menuBuildId) return
+
+		const root = document.createElement("div")
+		const used = new Set()
+		candidates.forEach(({ quality, link }, index) => {
+			if (used.has(quality)) return
+			const size = sizes[index]
+			if (size === null){
+				console.error({"_": "Error", "name": quality, "url": link})
+				return
 			}
-			if (root.children.length == 0){
-				vpnAlert()
-			} else {
-				if (args.subtitles && data.subtitle){
-					const subs_el = buildSubtitles(data.subtitle)
-					root.appendChild(subs_el)
-				}
-				updateDownloadMenuBody(root)
-				donationPopup()
+			used.add(quality)
+			root.appendChild(makeLink(quality, link, Number(size)))
+		})
+		if (root.children.length == 0){
+			vpnAlert()
+		} else {
+			if (args.subtitles && data.subtitle){
+				const subs_el = buildSubtitles(data.subtitle)
+				root.appendChild(subs_el)
 			}
+			updateDownloadMenuBody(root)
+			donationPopup()
 		}
 	}
 
@@ -502,88 +530,210 @@ function MainScript(chrome_i18n) {
 		}else{return "video"}
 	}
 
+	function withVideoExtension(fileName){
+		const name = fileName || "video"
+		return /\.(mp4|m4v|mkv|webm|avi|mov|ts)$/i.test(name) ? name : `${name}.mp4`
+	}
+
+	function findActiveDownload(href, quality){
+		const byHref = activeDownloads.get(href)
+		if (byHref) return byHref
+		for (const entry of activeDownloads.values()){
+			if (entry.quality === quality) return entry
+		}
+	}
+
+	function buildDownloadArea(entry){
+		const div = document.createElement("span")
+		div.className = "download-area"
+		div.style.display = "flex"
+		div.style.alignItems = "center"
+		div.style.padding = "6px 0"
+
+		const progress = document.createElement("progress")
+		progress.style.width = "100%"
+		progress.max = 100;
+
+		const percentage = document.createElement("span")
+		percentage.style.marginLeft = "5px"
+		percentage.textContent = "0%"
+
+		const retry = document.createElement("div")
+		retry.title = chrome_i18n.downloadStr
+		retry.textContent = "↻"
+		retry.style.display = "none"
+		retry.style.alignItems = "center"
+		retry.style.marginLeft = "5px"
+		retry.style.cursor = "pointer"
+		retry.style.color = "white"
+		retry.style.fontSize = "16px"
+		retry.onclick = event=>{
+			event.stopPropagation()
+			// A rebuilt menu carries freshly signed links; prefer the current
+			// row over the URL captured when this download first started.
+			retryDownload(entry.href, findCurrentLink(entry)?.dataset.downloadHref)
+		}
+
+		const close_area = document.createElement("div")
+		close_area.title = chrome_i18n.cancelDownload
+		close_area.style.display = "flex"
+		close_area.style.marginLeft = "5px"
+
+		const close_but = closeSVG()
+		close_but.style.borderRadius = "50%"
+		close_but.style.width = "20px";
+		close_but.style.transition = "0.25s"
+		close_but.onmouseover = _=>{
+			close_but.setAttribute("fill", "#c80000")
+		}
+		close_but.onmouseout = _=>{
+			close_but.setAttribute("fill", "red")
+		}
+		close_but.onclick = event=>{
+			event.stopPropagation()
+			cancelDownload(entry.href)
+		}
+		close_area.appendChild(close_but)
+
+		div.appendChild(progress)
+		div.appendChild(percentage)
+		div.appendChild(retry)
+		div.appendChild(close_area)
+
+		entry.element = div
+		entry.progress = progress
+		entry.percentage = percentage
+		entry.retry = retry
+		return div
+	}
+
+	function findCurrentLink(entry){
+		const menu = getDownloadMenu()
+		if (!menu) return null
+		const rows = [...menu.querySelectorAll(".download-menu-body a[data-download-href]")]
+		return rows.find(el => el.dataset.downloadHref === entry.href) ||
+			rows.find(el => el.dataset.downloadQuality === entry.quality) || null
+	}
+
+	function mountActiveDownloads(){
+		const menu = getDownloadMenu()
+		if (!menu) return
+		const section = menu.querySelector(".download-menu-active")
+		if (!section) return
+		const rows = [...menu.querySelectorAll(".download-menu-body a[data-download-href]")]
+		section.replaceChildren()
+		for (const entry of activeDownloads.values()){
+			const row = rows.find(el => el.dataset.downloadHref === entry.href) ||
+				rows.find(el => el.dataset.downloadQuality === entry.quality)
+			if (row){
+				row.appendChild(entry.element)
+			} else {
+				section.appendChild(entry.element)
+			}
+		}
+		section.style.display = section.children.length ? "block" : "none"
+	}
+
+	function startInlineDownload(href, quality, fileName, size){
+		if (findActiveDownload(href, quality)) return
+		const entry = { href, quality, fileName, size, abort: null, status: "downloading" }
+		activeDownloads.set(href, entry)
+		buildDownloadArea(entry)
+		mountActiveDownloads()
+
+		const on_progress = (percent, bytes)=>{
+			if (percent === null){
+				entry.progress.removeAttribute("value")
+				entry.percentage.textContent = formatBytes(bytes || 0, 1)
+			} else {
+				entry.progress.value = percent
+				entry.percentage.textContent = percent + "%"
+			}
+		}
+		const finish = result=>finishDownload(href, result)
+		if (args.downloader_type == "xhr"){
+			entry.abort = videoDownloadV2(href, fileName, on_progress, finish)
+		}
+		else {
+			entry.abort = videoDownloadV3(href, fileName, size, on_progress, finish)
+		}
+	}
+
+	function removeDownload(href){
+		const entry = activeDownloads.get(href)
+		if (!entry) return
+		activeDownloads.delete(href)
+		entry.element.remove()
+		mountActiveDownloads()
+	}
+
+	function cancelDownload(href){
+		const entry = activeDownloads.get(href)
+		entry?.abort?.()
+		removeDownload(href)
+	}
+
+	function finishDownload(href, result){
+		const entry = activeDownloads.get(href)
+		if (!entry) return
+		entry.abort = null
+		if (result?.status === "error"){
+			entry.status = "error"
+			entry.error = result.error
+			console.error("[HDrezka Helper] download failed:", href, result.error)
+			entry.progress.style.display = "none"
+			entry.percentage.textContent = chrome_i18n.errorStr
+			entry.percentage.title = String(result.error?.message || result.error || "")
+			entry.retry.style.display = "flex"
+			return
+		}
+		removeDownload(href)
+	}
+
+	function retryDownload(href, freshHref){
+		const entry = activeDownloads.get(href)
+		if (!entry || entry.status !== "error") return
+		activeDownloads.delete(href)
+		entry.element.remove()
+		const target = freshHref || entry.href
+		startInlineDownload(target, entry.quality, entry.fileName, entry.size)
+	}
+
 	function makeLink(title, href, size){
 		let filename = href.split('/').pop()
 		let a = document.createElement("a")
+		a.dataset.downloadHref = href
+		a.dataset.downloadQuality = title
 		if (args.inline_downloader){
 			a.title = chrome_i18n.downloadStr
-			a.onclick = async _=>{
-				if (!a.getAttribute("blocked")){
-					a.setAttribute("blocked", true)
-					let season, episode, translation, origName;
-					let el = document.querySelector("#simple-episodes-tabs .active")
-					if (el){
-						season = el.getAttribute("data-season_id")
-						episode = el.getAttribute("data-episode_id")
-					}
-					let el2 = document.querySelector("#translators-list .active")
-					if (el2){
-						translation = el2.textContent.trim()
-					}
-					let name = document.querySelector('.b-content__main .b-post__title').textContent.split("/")[0].trim()
-					let origNameEl = document.querySelector('.b-content__main .b-post__origtitle')
-					if (origNameEl){
-						origName = origNameEl.textContent.split("/")[0].trim()
-					} else{
-						origName = name
-					}
-					let year = document.querySelector('.b-content__main .b-post__info a[href*="/year/"]')?.getAttribute("href")?.match(/\d{4}/)?.[0]
-					let targetFileName = buildFileName(name, origName, season, episode, translation, title, year)
-
-					let div = document.createElement("span")
-					div.className = "download-area"
-					div.style.display = "flex"
-					div.style.alignItems = "center"
-					div.style.padding = "6px 0"
-					let progress = document.createElement("progress")
-					progress.style.width = "100%"
-					progress.max = 100;
-					let percentage = document.createElement("span")
-					percentage.style.marginLeft = "5px"
-					percentage.textContent = "0%"
-					let close_area = document.createElement("div")
-					close_area.title = chrome_i18n.cancelDownload
-					close_area.style.display = "flex"
-					close_area.style.marginLeft = "5px"
-					let close_but = closeSVG()
-					close_but.style.borderRadius = "50%"
-					close_but.style.width = "20px";
-					close_but.style.transition = "0.25s"
-					close_but.onmouseover = _=>{
-						close_but.setAttribute("fill", "#c80000")
-					}
-					close_but.onmouseout = _=>{
-						close_but.setAttribute("fill", "red")
-					}
-					close_area.appendChild(close_but)
-					div.appendChild(progress)
-					div.appendChild(percentage)
-					div.appendChild(close_area)
-					a.appendChild(div)
-
-					let on_progress = percent=>{
-						progress.value = percent;
-						percentage.textContent = percent + "%"
-					}
-					let finish = _=>{
-						div.remove()
-						a.style.background = null
-						setTimeout(function(){
-							a.removeAttribute("blocked")
-						}, 100)
-					}
-					let abort;
-					if (args.downloader_type == "fetch"){
-						abort = await videoDownloadV3(href, targetFileName, on_progress, finish)
-					}
-					else if (args.downloader_type == "xhr") {
-						abort = videoDownloadV2(href, targetFileName, on_progress, finish)
-					}
-					close_but.onclick = _=>{
-						abort()
-						finish()
-					}
+			a.onclick = event=>{
+				event.stopPropagation()
+				const existing = findActiveDownload(href, title)
+				if (existing){
+					if (existing.status === "error") retryDownload(existing.href, href)
+					return
 				}
+				let season, episode, translation, origName;
+				let el = document.querySelector("#simple-episodes-tabs .active")
+				if (el){
+					season = el.getAttribute("data-season_id")
+					episode = el.getAttribute("data-episode_id")
+				}
+				let el2 = document.querySelector("#translators-list .active")
+				if (el2){
+					translation = el2.textContent.trim()
+				}
+				let name = document.querySelector('.b-content__main .b-post__title').textContent.split("/")[0].trim()
+				let origNameEl = document.querySelector('.b-content__main .b-post__origtitle')
+				if (origNameEl){
+					origName = origNameEl.textContent.split("/")[0].trim()
+				} else{
+					origName = name
+				}
+				let year = document.querySelector('.b-content__main .b-post__info a[href*="/year/"]')?.getAttribute("href")?.match(/\d{4}/)?.[0]
+				let targetFileName = buildFileName(name, origName, season, episode, translation, title, year)
+
+				startInlineDownload(href, title, targetFileName, size)
 			}
 		}
 		else{
@@ -612,7 +762,7 @@ function MainScript(chrome_i18n) {
 		span.textContent = title
 		let span2 = document.createElement("span")
 		span2.style.float = "right"
-		span2.textContent = size
+		span2.textContent = size > 0 ? formatBytes(size, 1) : ""
 
 		a.appendChild(span)
 		a.appendChild(span2)
@@ -641,151 +791,157 @@ function MainScript(chrome_i18n) {
 		details.appendChild(summary)
 
 		const array = data.split(",")
-		array.forEach(async function(e){
+		const items = array.map(e => {
 			let temp = e.split("[")[1].split("]");
-			let lang = temp[0];
-			let link = temp[1];
-			let size = await getFileSize(link, args.fast_filesize) || 0;
-			size = formatBytes(size, 1);
-			let element = makeLink(lang, link, size);
-			details.appendChild(element);
+			return { lang: temp[0], link: temp[1] }
 		})
+		Promise.all(items.map(item => getFileSize(item.link, args.fast_filesize)))
+			.then(sizes => {
+				items.forEach((item, index) => {
+					details.appendChild(makeLink(item.lang, item.link, Number(sizes[index]) || 0))
+				})
+			})
 		return details
 	}
 
-	var timer;
-	function show_download_menu(){
-		let div = document.getElementById("downloadMenu")
-		setTimeout(function(){
-			document.body.onclick = hide_download_menu
-		}, 50)
-		if (div.style.display == "none"){
-			div.style.display = "flex"
-			setTimeout(function(){
-				div.style.transform = "scale(1)"
-				div.style.opacity = 1
-			}, 10)
-		}
-		else{
-			if (timer) {
-				clearTimeout(timer);
-				div.style.transform = "scale(1)"
-				div.style.opacity = 1
-			}
-		}
-	}
-	function hide_download_menu(event){
-		let div = document.getElementById("downloadMenu")
-		let path = event.path || (event.composedPath && event.composedPath());
-		if (!path.includes(div)){
-			div.style.transform = "scale(0)"
-			div.style.opacity = 0
-			setTimeout(function(){
-				document.body.onclick = ""
-			}, 50)
-			timer = setTimeout(function(){
-				div.style.display = "none"
-			}, 400)
-		}
+	function getDownloadMenu(){
+		return document.getElementById("downloadMenu")
 	}
 
-	function videoDownloadV2(url, filename, on_progress, on_complete){
+	function openDownloadMenu(){
+		const div = getDownloadMenu()
+		if (!div) return
+		if (menuHideTimer){
+			clearTimeout(menuHideTimer)
+			menuHideTimer = null
+		}
+		menuOpen = true
+		div.style.display = "flex"
+		requestAnimationFrame(_=>{
+			div.style.transform = "scale(1)"
+			div.style.opacity = 1
+		})
+	}
+
+	function closeDownloadMenu(){
+		const div = getDownloadMenu()
+		if (!div) return
+		menuOpen = false
+		div.style.transform = "scale(0)"
+		div.style.opacity = 0
+		if (menuHideTimer) clearTimeout(menuHideTimer)
+		menuHideTimer = setTimeout(_=>{
+			menuHideTimer = null
+			if (!menuOpen){
+				div.style.display = "none"
+			}
+		}, 400)
+	}
+
+	function toggleDownloadMenu(event){
+		if (event) event.stopPropagation()
+		if (menuOpen) closeDownloadMenu()
+		else openDownloadMenu()
+	}
+
+	function onDocumentClick(event){
+		const div = getDownloadMenu()
+		if (!div || !menuOpen) return
+		const path = event.composedPath ? event.composedPath() : []
+		if (path.includes(div)) return
+		const button = document.getElementById("downloadButton")
+		if (button && path.includes(button)) return
+		closeDownloadMenu()
+	}
+
+	function registerMenuClickHandler(){
+		if (window.__hdrezkaHelperMenuClick){
+			document.removeEventListener("click", window.__hdrezkaHelperMenuClick, true)
+		}
+		const div = getDownloadMenu()
+		// The menu is re-registered on every player update, including the 400 ms
+		// after closeDownloadMenu() has hidden it visually but not yet with
+		// display: none. Only a menu that is really gone or hidden may reset the
+		// state, otherwise a closed panel would come back invisible and swallow
+		// the next click on the download button.
+		if (!div || div.style.display === "none") menuOpen = false
+		window.__hdrezkaHelperMenuClick = onDocumentClick
+		document.addEventListener("click", window.__hdrezkaHelperMenuClick, true)
+	}
+
+	function videoDownloadV2(url, filename, on_progress, on_finish){
 		let xhr = new XMLHttpRequest();
+		let finalized = false;
+		function finalize(result){
+			if (finalized) return
+			finalized = true
+			on_finish?.(result)
+		}
 		xhr.open('GET', url, true);
 		xhr.responseType = 'blob';
 		xhr.onprogress = prog=>{
-			on_progress(Math.round((prog.loaded / prog.total) * 100))
+			if (prog.lengthComputable && prog.total > 0){
+				on_progress(Math.round((prog.loaded / prog.total) * 100))
+			} else {
+				on_progress(null, prog.loaded)
+			}
 		}
 		xhr.onload = function () {
+			if (xhr.status < 200 || xhr.status >= 300){
+				finalize({status: "error", error: new Error("HTTP " + xhr.status)})
+				return
+			}
 			window.URL = window.URL || window.webkitURL;
 			let file = new Blob([xhr.response], { type : 'application/octet-stream' });
+			let url = window.URL.createObjectURL(file);
 			let a_el = document.createElement('a')
-			a_el.href = window.URL.createObjectURL(file);
-			a_el.download = `${filename}.mp4`;
+			a_el.href = url;
+			a_el.download = withVideoExtension(filename);
 			a_el.click();
-			setTimeout(function(){
-				on_complete()
-			}, 1000)
+			// Revoking right after click can cancel the save in some browsers.
+			setTimeout(_=>window.URL.revokeObjectURL(url), 60000)
+			finalize({status: "done"})
 		};
+		xhr.onerror = _=>finalize({status: "error", error: new Error("Network error")})
+		xhr.onabort = _=>finalize({status: "cancelled"})
 		xhr.send()
 		return ()=>{xhr.abort()}
 	}
 
-	async function videoDownloadV3(url, fileName, on_progress, on_complete){
+	function videoDownloadV3(url, fileName, size, on_progress, on_finish){
 		let canDownload = true;
 		let _blobs = [];
 		let _next_offset = 0;
-		let CHUNK_SIZE = parseInt(args.chunk_size)*1024*1024;
+		const CHUNK_SIZE = (parseInt(args.chunk_size) || 5) * 1024 * 1024;
 		let downloaded = 0;
-		let filesize = await getFileSize(url) || 0
-		let controller = new AbortController();
+		let filesize = 0;
+		const controller = new AbortController();
+		const supportsFileSystemAccess = "showSaveFilePicker" in window;
+		let finalized = false;
 
-		function fetchNextPart(_writable){
-			fetch(url, {
-				signal: controller.signal,
-				method: "GET",
-				headers: {
-					Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize)}`,
-				}
-			})
-			.then((res) => {
-				if (![200, 206].includes(res.status)) { throw new Error("Not 200/206 response: " + res.status); }
-				return new Response(
-					new ReadableStream({
-						start(controller) {
-							const reader = res.body.getReader();
-							read();
-							function read() {
-								reader.read().then(({done, value}) => {
-									if (done) {
-										controller.close();
-										return;
-									}
-									downloaded += value.byteLength;
-									_next_offset = downloaded;
-									on_progress(Math.round((downloaded / filesize) * 100))
-									controller.enqueue(value);
-									read();
-								}).catch(error => {
-									console.error(error);
-									controller.error(error)
-								})
-							}
-						}
-					})
-				);
-			})
-			.then(response => response.blob())
-			.then((resBlob) => {
-				if (_writable) {
-					_writable.write(resBlob);
-				} else {
-					_blobs.push(resBlob);
-				}
-			})
-			.then(() => {
-				if (_next_offset < filesize) {
-					if (canDownload){
-						fetchNextPart(_writable);
-					} else {
-						throw new Error("Aborted!")
-					}
-				} else {
-					if (_writable) {
-						_writable.close().then(() => {
-							on_complete()
-						});
-					} else {
-						save()
-						on_complete()
-					}
-				}
-			})
-			.catch((reason) => {
-				console.error(reason)
-				on_complete()
-			});
-		};
+		function finalize(result){
+			if (finalized) return
+			finalized = true
+			on_finish?.(result)
+		}
+
+		function reportProgress(){
+			if (filesize){
+				on_progress(Math.round((downloaded / filesize) * 100))
+			} else {
+				on_progress(null, downloaded)
+			}
+		}
+
+		function getTotalSize(res){
+			const range = res.headers.get("Content-Range")
+			if (range){
+				const total = parseInt(range.split("/").pop())
+				if (Number.isFinite(total) && total > 0) return total
+			}
+			const length = parseInt(res.headers.get("Content-Length"))
+			if (Number.isFinite(length) && length > 0) return length
+		}
 
 		function save(){
 			const blob = new Blob(_blobs, { type: "video/mp4" });
@@ -793,57 +949,150 @@ function MainScript(chrome_i18n) {
 			const a = document.createElement("a");
 			document.body.appendChild(a);
 			a.href = blobUrl;
-			a.download = fileName;
+			a.download = withVideoExtension(fileName);
 			a.click();
 			document.body.removeChild(a);
-			window.URL.revokeObjectURL(blobUrl);
+			// Revoking right after click can cancel the save in some browsers.
+			setTimeout(_=>window.URL.revokeObjectURL(blobUrl), 60000);
 		};
 
-		const supportsFileSystemAccess = "showSaveFilePicker" in window;
-		if (supportsFileSystemAccess) {
-			window.showSaveFilePicker({
+		async function openWritable(){
+			if (!supportsFileSystemAccess) return null
+			const handle = await window.showSaveFilePicker({
 				suggestedName: fileName,
 				types: [{
 					description: 'Video File',
 					accept: {'video/mp4': ['.mp4']}
 				}]
-			}).then((handle) => {
-				fileName = handle.name;
-				handle.createWritable()
-				.then((writable) => {
-					fetchNextPart(writable);
-				})
 			})
-			.catch((err) => {
-				if (err.name !== "AbortError") {
-					console.error(err.name, err.message);
-				}
-				on_complete()
-			});
-		} else {
-			fetchNextPart(null);
+			fileName = handle.name
+			return await handle.createWritable()
 		}
+
+		async function discardWritable(writable){
+			if (!writable) return
+			try{
+				if (typeof writable.abort === "function") await writable.abort()
+				else await writable.close()
+			} catch(_){}
+		}
+
+		async function start(){
+			filesize = Number(size) || Number(await getFileSize(url)) || 0
+			if (!canDownload) return
+			let writable = null
+			try{
+				writable = await openWritable()
+				if (!canDownload){
+					await discardWritable(writable)
+					return
+				}
+
+				const unknownSize = !filesize
+				while (canDownload && (unknownSize ? _next_offset === 0 : _next_offset < filesize)){
+					const headers = unknownSize ? {} : {
+						Range: `bytes=${_next_offset}-${Math.min(_next_offset + CHUNK_SIZE, filesize) - 1}`
+					}
+					const res = await fetch(url, {
+						signal: controller.signal,
+						method: "GET",
+						headers
+					})
+					if (res.status === 416){
+						if (_next_offset > 0) break
+						throw new Error(`Range not satisfiable: ${_next_offset}/${filesize}`)
+					}
+					if (![200, 206].includes(res.status)){
+						throw new Error("Not 200/206 response: " + res.status)
+					}
+					if (res.status === 200 && _next_offset > 0){
+						throw new Error("Server ignored the Range request")
+					}
+					// The size known before the download can be stale (a mirror can
+					// serve a different file), so trust the response instead.
+					const total = getTotalSize(res)
+					if (total) filesize = total
+					const reader = res.body.getReader()
+					let received = 0
+					while (canDownload){
+						const {done, value} = await reader.read()
+						if (done) break
+						received += value.byteLength
+						downloaded += value.byteLength
+						_next_offset = downloaded
+						reportProgress()
+						if (writable){
+							await writable.write(value)
+						} else {
+							_blobs.push(value)
+						}
+					}
+					reader.cancel().catch(_=>{})
+					if (!canDownload) break
+					if (received === 0){
+						throw new Error("Empty response")
+					}
+					if (unknownSize) break
+				}
+
+				if (!canDownload){
+					await discardWritable(writable)
+					return
+				}
+				if (writable){
+					await writable.close()
+				} else {
+					save()
+				}
+				finalize({status: "done"})
+			} catch(err){
+				await discardWritable(writable)
+				throw err
+			}
+		}
+
+		start().catch(reason=>{
+			if (!canDownload || reason?.name === "AbortError"){
+				finalize({status: "cancelled"})
+				return
+			}
+			console.error(reason)
+			finalize({status: "error", error: reason})
+		})
 		return ()=>{canDownload = false;controller.abort()}
 	}
 
 	async function getFileSize(url, fast=false) {
-		async function makeRequest(method) {
-			let args = {}
+		async function makeRequest(method, headers={}) {
 			let controller = new AbortController();
 			try {
 				let resp = await fetch(url, {
 					method: method,
+					headers: headers,
 					signal: controller.signal
 				})
+				// Error pages have a Content-Length too; taking it would make the
+				// panel show a bogus size and stop the transfer after a few bytes.
+				const ok = resp.ok || resp.status === 416
+				const range = ok ? resp.headers.get('Content-Range') : null
+				const length = ok ? resp.headers.get('Content-Length') : null
 				controller.abort();
-				return resp.headers.get('Content-Length') || null
+				if (range){
+					const total = parseInt(range.split("/").pop())
+					if (Number.isFinite(total) && total > 0) return total
+				}
+				if (length){
+					const total = parseInt(length)
+					if (Number.isFinite(total) && total > 0) return total
+				}
+				return null
 			} catch (e){
 				return null;
 			}
 		}
 		let size = await makeRequest('HEAD')
 		if (size === null && !fast) {
-			return await makeRequest('GET')
+			return await makeRequest('GET', {Range: 'bytes=0-0'})
 		}
 		return size
 	}
