@@ -116,6 +116,7 @@ function MainScript(chrome_i18n) {
 
 	let menuOpen = false
 	let menuHideTimer = null
+	let menuBuildId = 0
 	const activeDownloads = new Map()
 
 	if (args.hideVK){ hideVK() }
@@ -236,6 +237,7 @@ function MainScript(chrome_i18n) {
 		createButton()
 		const film_info = getFilmInfo()
 		console.table(film_info)
+		const buildId = ++menuBuildId
 		updateDownloadMenuHeader(
 			[film_info.season?.name, film_info.episode?.name].filter(Boolean).join(' • ') ||
 			film_info.translator?.name || film_info.title
@@ -250,8 +252,9 @@ function MainScript(chrome_i18n) {
 				action: film_info.type == "video.movie" ? "get_movie" : "get_stream"
 			}
 		}).then(data => {
-			createDownloadMenu(data)
+			createDownloadMenu(data, buildId)
 		}).catch(err=>{
+			if (buildId !== menuBuildId) return
 			console.error(err)
 			vpnAlert()
 		})
@@ -455,42 +458,52 @@ function MainScript(chrome_i18n) {
 		}
 	}
 
-	async function createDownloadMenu(data){
-		if (data.url){
-			const array = clearTrash(data.url).split(",")
-			let seen = [];
-			const result = array.map(e => {
-				let temp = e.split("[")[1].split("]");
-				let quality = temp[0].replace(/<[^>]*>/g, "").trim();
-				let links = temp[1].split(" or ").map(x => x.trim())
-					.filter(x => x.endsWith(".mp4") && !seen.includes(x));
-				links.forEach(link => seen.push(link));
-				return links.length ? { [quality]: links } : null;
-			}).filter(Boolean).reduce((a, b) => Object.assign(a, b), {});
+	async function createDownloadMenu(data, buildId){
+		if (!data.url) return
+		const array = clearTrash(data.url).split(",")
+		let seen = [];
+		const result = array.map(e => {
+			let temp = e.split("[")[1].split("]");
+			let quality = temp[0].replace(/<[^>]*>/g, "").trim();
+			let links = temp[1].split(" or ").map(x => x.trim())
+				.filter(x => x.endsWith(".mp4") && !seen.includes(x));
+			links.forEach(link => seen.push(link));
+			return links.length ? { [quality]: links } : null;
+		}).filter(Boolean).reduce((a, b) => Object.assign(a, b), {});
 
-			const root = document.createElement("div")
-			for (let [quality, links] of Object.entries(result)) {
-				for (let link of links){
-					let size = await getFileSize(link, args.fast_filesize);
-					if (size === null){
-						console.error({"_": "Error", "name": quality, "url": link})
-					} else{
-						let element = makeLink(quality, link, Number(size));
-						root.appendChild(element);
-						break
-					}
-				}
+		// Ask every mirror for its size at once instead of one HEAD after
+		// another: the panel used to stay on the loader for a second or more.
+		const candidates = []
+		for (const [quality, links] of Object.entries(result)) {
+			for (const link of links) candidates.push({ quality, link })
+		}
+		if (buildId !== menuBuildId) return
+		const sizes = await Promise.all(
+			candidates.map(({ link }) => getFileSize(link, args.fast_filesize))
+		)
+		if (buildId !== menuBuildId) return
+
+		const root = document.createElement("div")
+		const used = new Set()
+		candidates.forEach(({ quality, link }, index) => {
+			if (used.has(quality)) return
+			const size = sizes[index]
+			if (size === null){
+				console.error({"_": "Error", "name": quality, "url": link})
+				return
 			}
-			if (root.children.length == 0){
-				vpnAlert()
-			} else {
-				if (args.subtitles && data.subtitle){
-					const subs_el = buildSubtitles(data.subtitle)
-					root.appendChild(subs_el)
-				}
-				updateDownloadMenuBody(root)
-				donationPopup()
+			used.add(quality)
+			root.appendChild(makeLink(quality, link, Number(size)))
+		})
+		if (root.children.length == 0){
+			vpnAlert()
+		} else {
+			if (args.subtitles && data.subtitle){
+				const subs_el = buildSubtitles(data.subtitle)
+				root.appendChild(subs_el)
 			}
+			updateDownloadMenuBody(root)
+			donationPopup()
 		}
 	}
 
@@ -515,6 +528,11 @@ function MainScript(chrome_i18n) {
 			})
 			return temp
 		}else{return "video"}
+	}
+
+	function withVideoExtension(fileName){
+		const name = fileName || "video"
+		return /\.(mp4|m4v|mkv|webm|avi|mov|ts)$/i.test(name) ? name : `${name}.mp4`
 	}
 
 	function findActiveDownload(href, quality){
@@ -551,7 +569,9 @@ function MainScript(chrome_i18n) {
 		retry.style.fontSize = "16px"
 		retry.onclick = event=>{
 			event.stopPropagation()
-			retryDownload(entry.href)
+			// A rebuilt menu carries freshly signed links; prefer the current
+			// row over the URL captured when this download first started.
+			retryDownload(entry.href, findCurrentLink(entry)?.dataset.downloadHref)
 		}
 
 		const close_area = document.createElement("div")
@@ -585,6 +605,14 @@ function MainScript(chrome_i18n) {
 		entry.percentage = percentage
 		entry.retry = retry
 		return div
+	}
+
+	function findCurrentLink(entry){
+		const menu = getDownloadMenu()
+		if (!menu) return null
+		const rows = [...menu.querySelectorAll(".download-menu-body a[data-download-href]")]
+		return rows.find(el => el.dataset.downloadHref === entry.href) ||
+			rows.find(el => el.dataset.downloadQuality === entry.quality) || null
 	}
 
 	function mountActiveDownloads(){
@@ -763,14 +791,16 @@ function MainScript(chrome_i18n) {
 		details.appendChild(summary)
 
 		const array = data.split(",")
-		array.forEach(async function(e){
+		const items = array.map(e => {
 			let temp = e.split("[")[1].split("]");
-			let lang = temp[0];
-			let link = temp[1];
-			let size = Number(await getFileSize(link, args.fast_filesize)) || 0;
-			let element = makeLink(lang, link, size);
-			details.appendChild(element);
+			return { lang: temp[0], link: temp[1] }
 		})
+		Promise.all(items.map(item => getFileSize(item.link, args.fast_filesize)))
+			.then(sizes => {
+				items.forEach((item, index) => {
+					details.appendChild(makeLink(item.lang, item.link, Number(sizes[index]) || 0))
+				})
+			})
 		return details
 	}
 
@@ -829,7 +859,12 @@ function MainScript(chrome_i18n) {
 			document.removeEventListener("click", window.__hdrezkaHelperMenuClick, true)
 		}
 		const div = getDownloadMenu()
-		menuOpen = !!div && div.style.display !== "none"
+		// The menu is re-registered on every player update, including the 400 ms
+		// after closeDownloadMenu() has hidden it visually but not yet with
+		// display: none. Only a menu that is really gone or hidden may reset the
+		// state, otherwise a closed panel would come back invisible and swallow
+		// the next click on the download button.
+		if (!div || div.style.display === "none") menuOpen = false
 		window.__hdrezkaHelperMenuClick = onDocumentClick
 		document.addEventListener("click", window.__hdrezkaHelperMenuClick, true)
 	}
@@ -858,10 +893,13 @@ function MainScript(chrome_i18n) {
 			}
 			window.URL = window.URL || window.webkitURL;
 			let file = new Blob([xhr.response], { type : 'application/octet-stream' });
+			let url = window.URL.createObjectURL(file);
 			let a_el = document.createElement('a')
-			a_el.href = window.URL.createObjectURL(file);
-			a_el.download = `${filename}.mp4`;
+			a_el.href = url;
+			a_el.download = withVideoExtension(filename);
 			a_el.click();
+			// Revoking right after click can cancel the save in some browsers.
+			setTimeout(_=>window.URL.revokeObjectURL(url), 60000)
 			finalize({status: "done"})
 		};
 		xhr.onerror = _=>finalize({status: "error", error: new Error("Network error")})
@@ -911,10 +949,11 @@ function MainScript(chrome_i18n) {
 			const a = document.createElement("a");
 			document.body.appendChild(a);
 			a.href = blobUrl;
-			a.download = fileName;
+			a.download = withVideoExtension(fileName);
 			a.click();
 			document.body.removeChild(a);
-			window.URL.revokeObjectURL(blobUrl);
+			// Revoking right after click can cancel the save in some browsers.
+			setTimeout(_=>window.URL.revokeObjectURL(blobUrl), 60000);
 		};
 
 		async function openWritable(){
@@ -966,10 +1005,13 @@ function MainScript(chrome_i18n) {
 					if (![200, 206].includes(res.status)){
 						throw new Error("Not 200/206 response: " + res.status)
 					}
-					if (unknownSize){
-						const total = getTotalSize(res)
-						if (total) filesize = total
+					if (res.status === 200 && _next_offset > 0){
+						throw new Error("Server ignored the Range request")
 					}
+					// The size known before the download can be stale (a mirror can
+					// serve a different file), so trust the response instead.
+					const total = getTotalSize(res)
+					if (total) filesize = total
 					const reader = res.body.getReader()
 					let received = 0
 					while (canDownload){
@@ -1029,8 +1071,11 @@ function MainScript(chrome_i18n) {
 					headers: headers,
 					signal: controller.signal
 				})
-				const range = resp.headers.get('Content-Range')
-				const length = resp.headers.get('Content-Length')
+				// Error pages have a Content-Length too; taking it would make the
+				// panel show a bogus size and stop the transfer after a few bytes.
+				const ok = resp.ok || resp.status === 416
+				const range = ok ? resp.headers.get('Content-Range') : null
+				const length = ok ? resp.headers.get('Content-Length') : null
 				controller.abort();
 				if (range){
 					const total = parseInt(range.split("/").pop())
